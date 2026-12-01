@@ -7,8 +7,10 @@
 //!   * Route Slint callbacks to the right domain module.
 mod agents;
 mod auth_dialogs;
+mod auth_prompt;
 mod aux_windows;
 mod color_theme;
+mod completion;
 mod credentials;
 mod terminal_scheme;
 pub(crate) mod core;
@@ -31,6 +33,7 @@ mod misc_callbacks;
 mod open_window;
 mod panes;
 mod port_forward;
+mod prompt_hint;
 mod quick_commands;
 mod recents;
 mod resource_ui;
@@ -68,6 +71,7 @@ mod window_events;
 
 use self::auth_dialogs::*;
 use self::aux_windows::*;
+use self::completion::*;
 use self::dock_stacks::*;
 use self::editor_host::*;
 use self::editor_tabs::*;
@@ -131,8 +135,8 @@ use crate::sftp::{
     download_target_path, spawn_sftp, DownloadConflict, SftpHandles, SftpLastCwd, UploadConflict,
 };
 use crate::ssh::{
-    format_mtime, format_size, spawn_session, test_session_auth, ProcInfo, SessionCommand,
-    SessionEvent, SessionHandle, SystemDetails,
+    format_mtime, format_size, spawn_session, test_session_auth, GpuSample, ProcInfo,
+    SessionCommand, SessionEvent, SessionHandle, SystemDetails,
 };
 #[cfg(windows)]
 use crate::terminal::c0_letter_key_down;
@@ -423,3 +427,7 @@ mod text_editor_tests;
 #[cfg(test)]
 #[path = "../tests/app/modal_layers.rs"]
 mod modal_layers_tests;
+
+#[cfg(test)]
+#[path = "../tests/app/window_focus/mod.rs"]
+mod window_focus_tests;
