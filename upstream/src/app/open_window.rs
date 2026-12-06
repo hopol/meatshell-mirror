@@ -219,6 +219,11 @@ pub(super) fn open_window(
     // Files open as editor tabs (#494); see editor_tabs.rs.
     let editor_docs_model: Rc<VecModel<EditorDoc>> = Rc::new(VecModel::default());
     window.set_editor_docs(ModelRc::from(editor_docs_model.clone()));
+    // RDP tabs (#558): one card per remote desktop session, see rdp_tabs.rs.
+    let rdp_tabs_model: Rc<VecModel<RdpTabState>> = Rc::new(VecModel::default());
+    window.set_rdp_tabs(ModelRc::from(rdp_tabs_model.clone()));
+    let rdp_host: Arc<Mutex<RdpHost>> = Arc::new(Mutex::new(RdpHost::default()));
+    super::rdp_tabs::wire(&window, rdp_host.clone());
 
     // Split-pane layout tree (v0.5). Starts as a single pane owning the welcome
     // tab; tab opens/closes/moves mutate it and re-flatten into the `panes`
@@ -492,6 +497,9 @@ pub(super) fn open_window(
     // Per-tab connection status + remote resources, the latest local sample,
     // and the local machine's network history (bottom sparkline).
     let tab_statuses: TabStatuses = Arc::new(Mutex::new(HashMap::new()));
+    // RDP tabs feed this store from their own sampler (frame rate, stream
+    // throughput); the panel reads it like any other tab's figures.
+    super::rdp_tabs::attach_statuses(&rdp_host, tab_statuses.clone());
     let local_snap: LocalSnap = Arc::new(Mutex::new(SystemSnapshot::default()));
     let local_net_hist: NetHist = Arc::new(Mutex::new(vec![0.0; NET_HISTORY_LEN]));
 
@@ -526,6 +534,7 @@ pub(super) fn open_window(
             dock_stacks: dock_stacks.clone(),
             tabs_model: tabs_model.clone(),
             terminals_model: terminals_model.clone(),
+            rdp: rdp_host.clone(),
             panes_model: panes_model.clone(),
             splitters_model: splitters_model.clone(),
             timers: window_timers.clone(),
@@ -650,6 +659,7 @@ pub(super) fn open_window(
         core.tab_routes.clone(),
         tab_titles.clone(),
         editor_win.clone(),
+        rdp_host.clone(),
     );
     super::save_tab_session::wire(
         &window,
@@ -729,6 +739,7 @@ pub(super) fn open_window(
         sftp_handles.clone(),
         sftp_last_cwd.clone(),
         tab_titles.clone(),
+        rdp_host.clone(),
     );
     wire_sftp_callbacks(
         &window,
@@ -796,6 +807,7 @@ pub(super) fn open_window(
     let tick_local = local_snap.clone();
     let tick_net = local_net_hist.clone();
     let tick_activity = activity.clone();
+    let tick_rdp = rdp_host.clone();
     let mut bg_tick = 0u32;
     let timer = slint::Timer::default();
     timer.start(
@@ -831,6 +843,9 @@ pub(super) fn open_window(
 
             // Everything (status, CPU/mem/swap, both graphs) follows the
             // active tab; refresh_sidebar reads the stores we just updated.
+            // RDP tabs have no sampler of their own — their numbers are the
+            // session's own counters, turned into rates here.
+            super::rdp_tabs::sample_sessions(&tick_rdp);
             if sidebar_updates_visible(&window) {
                 refresh_sidebar(&window, &tick_statuses, &tick_local, &tick_net);
             }

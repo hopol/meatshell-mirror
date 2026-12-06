@@ -1,5 +1,5 @@
-commit=31c144dd76ae08f7486214ffadbdc8bc2e4ee17f
-timestamp=2026-12-01T18:56:05Z
+commit=e0efe7c9f1fe4012efb158eaea0ac98607d7dbbf
+timestamp=2026-12-06T10:05:48Z
 upstream_url=https://github.com/yituorou/meatshell
 upstream_branch=main
-source_ref=v0.8.5-21-g31c144d
+source_ref=v0.8.6

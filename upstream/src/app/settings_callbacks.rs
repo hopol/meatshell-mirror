@@ -60,6 +60,8 @@ pub(super) fn apply_saved_appearance(ctx: &WinCtx) {
         window.set_mcp_use_saved_credentials(s.mcp_use_saved_credentials());
         window.set_mcp_allow_commands(s.mcp_allow_commands());
         window.set_mcp_allow_file_transfers(s.mcp_allow_file_transfers());
+        window.set_mcp_allow_sudo(s.mcp_allow_sudo());
+        window.set_mcp_audit_enabled(s.mcp_audit_enabled());
         // Settings › MCP: client config with this executable's real path.
         let (command, args) = crate::mcp::client_launch();
         window.set_mcp_config_json(crate::mcp::client_config_json(&command, &args).into());
@@ -67,12 +69,14 @@ pub(super) fn apply_saved_appearance(ctx: &WinCtx) {
 
     {
         let store = store.clone();
-        window.on_set_mcp_permissions(move |enabled, credentials, commands, files| {
+        window.on_set_mcp_permissions(move |enabled, credentials, commands, files, sudo, audit| {
             let mut settings = store.borrow_mut();
             settings.set_mcp_enabled(enabled);
             settings.set_mcp_use_saved_credentials(credentials);
             settings.set_mcp_allow_commands(commands);
             settings.set_mcp_allow_file_transfers(files);
+            settings.set_mcp_allow_sudo(sudo);
+            settings.set_mcp_audit_enabled(audit);
             let _ = settings.save();
         });
     }
@@ -212,6 +216,23 @@ pub(super) fn wire_interface_toggles(
     window.set_download_always_ask(store.borrow().download_always_ask());
     window.set_paste_confirm_enabled(store.borrow().paste_confirm_enabled());
     window.set_right_click_copy(store.borrow().right_click_copy());
+    window.set_osc52_clipboard(store.borrow().osc52_clipboard_enabled());
+    OSC52_CLIPBOARD_ENABLED.store(
+        store.borrow().osc52_clipboard_enabled(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    {
+        let store = store.clone();
+        let registry = registry.clone();
+        window.on_set_osc52_clipboard(move |enabled| {
+            OSC52_CLIPBOARD_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+            let mut store = store.borrow_mut();
+            store.set_osc52_clipboard_enabled(enabled);
+            let _ = store.save();
+            drop(store);
+            registry.broadcast_config_changed();
+        });
+    }
     {
         let store = store.clone();
         let registry = registry.clone();
@@ -224,6 +245,24 @@ pub(super) fn wire_interface_toggles(
         });
     }
     window.set_extra_paste_shortcuts_enabled(store.borrow().extra_paste_shortcuts_enabled());
+    window.set_prompt_hint_enabled(store.borrow().prompt_hint_enabled());
+    {
+        let store = store.clone();
+        let registry = registry.clone();
+        let weak = window.as_weak();
+        window.on_set_prompt_hint_enabled(move |enabled| {
+            let mut store = store.borrow_mut();
+            store.set_prompt_hint_enabled(enabled);
+            let _ = store.save();
+            drop(store);
+            if !enabled {
+                if let Some(w) = weak.upgrade() {
+                    super::terminal_ui::clear_all_hints(&w);
+                }
+            }
+            registry.broadcast_config_changed();
+        });
+    }
     window.set_zen_mode(store.borrow().zen_mode());
     {
         let store = store.clone();
