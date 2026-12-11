@@ -87,6 +87,13 @@ pub(super) fn wire_key_input(
     // Indexing `$PATH` means one `read_dir` pass over every entry in it. Do it
     // off the UI thread so the first keystroke in the command bar is not the
     // one that pays for it (#583).
+    //
+    // This is the *only* place allowed to take the blocking scan: every UI path
+    // (the terminal's completion popup and the command-bar dropdown) reads the
+    // index through `command_names_if_ready` and waits for this thread. A
+    // blocking `read_dir` on the Slint thread used to freeze the whole terminal
+    // for as long as a slow `$PATH` entry took, right after a session connected
+    // — reported as the serial line no longer answering Enter (#619).
     std::thread::spawn(command_names);
     {
         let store_rc = store.clone();
@@ -400,7 +407,7 @@ pub(super) fn wire_key_input(
     // readline handles echo, history (↑↓), Tab completion, Ctrl+C, etc.
     {
         // Capture Slint's raw modifier mapping before app-shortcut routing.
-        // WARN is deliberate: packaged builds persist WARN+ to error.log.
+        // Only while `MEATSHELL_KEY_DIAG` asks for it — see `key_diag_enabled`.
         window.on_diagnose_key_event(
             move |tab_id: SharedString,
                   key: SharedString,
@@ -409,6 +416,7 @@ pub(super) fn wire_key_input(
                   alt: bool,
                   shift: bool| {
                 if cfg!(target_os = "macos")
+                    && key_diag_enabled()
                     && (raw_control
                         || raw_meta
                         || key.chars().any(|c| (0x10..=0x18).contains(&(c as u32))))
@@ -449,8 +457,15 @@ pub(super) fn wire_key_input(
                     let Some(session) = store.borrow().get(&session_id).cloned() else {
                         return;
                     };
-                    // Drop the dead shell/SFTP handles for this tab.
-                    ctx.handles.borrow_mut().remove(tab_id.as_str());
+                    // Drop the dead shell/SFTP handles for this tab. Tell the
+                    // worker to stop instead of only dropping the sender: for a
+                    // serial tab that closes the COM port deterministically
+                    // *before* the replacement is spawned below, so the reopen
+                    // cannot fail with "port busy" and leave every later Enter
+                    // press retrying a reconnect that can never succeed (#619).
+                    if let Some(handle) = ctx.handles.borrow_mut().remove(tab_id.as_str()) {
+                        handle.close();
+                    }
                     if let Some(h) =
                         ctx.sftp_handles.lock().unwrap().remove(tab_id.as_str())
                     {
@@ -727,7 +742,7 @@ pub(super) fn wire_key_input(
                     "send_key: dropped Slint bare Ctrl modifier marker {}",
                     redact_key(key.as_str())
                 );
-                if cfg!(target_os = "macos") {
+                if cfg!(target_os = "macos") && key_diag_enabled() {
                     tracing::warn!(
                         "[KEY_DIAG_312] stage=filter tab={} key={} ctrl={} alt={} shift={} action=drop_bare_marker",
                         tab_id, redact_key(key.as_str()), ctrl, alt, shift
@@ -742,6 +757,7 @@ pub(super) fn wire_key_input(
                 key_to_pty_bytes(key.as_str(), ctrl, alt, shift, app_cursor)
             };
             if cfg!(target_os = "macos")
+                && key_diag_enabled()
                 && (ctrl || key.chars().any(|c| (0x10..=0x18).contains(&(c as u32))))
             {
                 tracing::warn!(
@@ -1545,19 +1561,17 @@ pub(super) fn wire_key_input(
                     let buf = h.lock().unwrap();
                     let screen = buf.parser.screen();
                     let (rows, cols) = screen.dims();
-                    if buf.mouse_tracked {
-                        let encoding = screen.mouse_protocol_encoding();
-                        let (btn, release) = match kind {
-                            1 => (button as u8, true),  // release
-                            2 => (35, false),           // drag motion with button held
-                            _ => (button as u8, false), // press
-                        };
-                        Some(encode_mouse_event(
-                            btn, release, col, row, cols, rows, encoding,
-                        ))
-                    } else {
-                        None
+                    if !buf.mouse_tracked {
+                        return None;
                     }
+                    // A left drag is 32, not 35 (motion without a button),
+                    // and motion only goes out in ?1002 / ?1003 (#615).
+                    let (btn, release) =
+                        mouse_report_code(kind, button, screen.mouse_protocol_mode())?;
+                    let encoding = screen.mouse_protocol_encoding();
+                    Some(encode_mouse_event(
+                        btn, release, col, row, cols, rows, encoding,
+                    ))
                 }) else {
                     return false;
                 };
@@ -1649,6 +1663,30 @@ pub(super) fn redact_key(key: &str) -> String {
         parts.push(format!("<{printable} printable redacted>"));
     }
     parts.join(",")
+}
+
+/// Whether the `[KEY_DIAG_312]` lines should be written.
+///
+/// They were added to chase #312 on the reporter's machine: they print what
+/// Slint delivered to the raw key event, which cannot be seen from outside the
+/// process. Kept, but no longer on by default — on macOS a physical Control
+/// press *is* a C0 keycode (U+0010..=U+0018), so an ordinary Ctrl+C printed
+/// three WARN lines, and packaged builds persist WARN+ to `error.log`. A user
+/// who reports the marker misbehaving again runs
+/// `MEATSHELL_KEY_DIAG=1 meatshell` and gets exactly the same evidence.
+pub(super) fn key_diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| key_diag_requested(std::env::var_os("MEATSHELL_KEY_DIAG").as_deref()))
+}
+
+/// `MEATSHELL_KEY_DIAG` is off unless it names a value that is not empty,
+/// `0` or `false` — `MEATSHELL_KEY_DIAG=1` and `MEATSHELL_KEY_DIAG=true` both
+/// switch it on, and an unset variable never looks enabled.
+pub(super) fn key_diag_requested(var: Option<&std::ffi::OsStr>) -> bool {
+    match var.and_then(|v| v.to_str()) {
+        Some(v) => !matches!(v, "" | "0" | "false"),
+        None => false,
+    }
 }
 
 /// macOS/IME combinations may report bare physical Control as a C0 character:

@@ -698,6 +698,9 @@ export component AppWindow inherits Window {
     // stay here as the live data source shared with that window (#23).
     callback open-processes();
     in-out property <bool> process-window-open: false;
+    // Mirrors ProcWindow's search box so the periodic process refresh keeps
+    // producing the same filtered rows (see sidebar.rs::refresh_process_model).
+    in-out property <string> proc-search;
     in property <bool> proc-available;       // a live remote session is active
     in property <[ProcRow]> proc-list;       // top remote processes by CPU
     callback open-system-info();
@@ -1196,12 +1199,16 @@ export component AppWindow inherits Window {
     in property <[LaunchItem]> agents;
     // Settings → AI agents: user-defined launchers for undetected agents.
     in property <[CustomAgentInfo]> custom-agents;
+    // Settings → AI agents: the folder every launcher starts in (#629).
+    in property <string> agent-directory;
     in-out property <string> agent-new-name;
     in-out property <string> agent-new-command;
     in-out property <string> agent-new-directory;
     callback add-custom-agent(string, string, string);
     callback remove-custom-agent(string);
     callback pick-agent-directory();
+    callback pick-agent-default-directory();
+    callback clear-agent-default-directory();
     // Settings → Local shells (#533, #538): detected + user-defined shells.
     in property <[CustomShellInfo]> custom-shells;
     in property <string> detected-shells;
@@ -1292,7 +1299,6 @@ export component AppWindow inherits Window {
     in property <[RdpTabState]> rdp-tabs;
     callback rdp-reconnect(string /* tab-id */);
     callback rdp-disconnect(string /* tab-id */);
-    callback rdp-external(string /* tab-id */);
     callback rdp-pointer-moved(string, int /* x */, int /* y */, int /* buttons */);
     callback rdp-pointer-pressed(string, int, int, int);
     callback rdp-pointer-released(string, int, int, int);
@@ -1584,6 +1590,12 @@ export component AppWindow inherits Window {
     callback sftp-delete-selected(string /* tab-id */);               // (#100)
     callback sftp-copy-to-target(string /* tab-id */, string /* remote-path */, string /* target-tab-id */);
     callback sftp-copy-selected-to-target(string /* tab-id */, string /* target-tab-id */);
+    // Remote → remote inside one session (#611): drag onto a folder moves, the
+    // Copy/Paste pair copies within the same connection.
+    callback sftp-move-into(string /* tab-id */, string /* remote-path */, string /* remote-dir */);
+    callback sftp-move-selected-into(string /* tab-id */, string /* remote-dir */);
+    callback sftp-copy-remote(string /* tab-id */, string /* remote-path */);
+    callback sftp-copy-remote-selected(string /* tab-id */);
     callback sftp-view(string /* tab-id */, string /* path */);
     callback sftp-edit(string /* tab-id */, string /* path */);
     callback sftp-open-external(string /* tab-id */, string /* path */);
@@ -1760,11 +1772,13 @@ export component AppWindow inherits Window {
                 ? @linear-gradient(150deg, #f5a95c20 0%, #5fd0a018 46%, #e05c8c20 100%)
                 : @linear-gradient(150deg, #dd9a421c 0%, #7fae9318 46%, #c47a971c 100%);
         }
-        // .aur .glow: a 1px light along the frame plus a faint inner bloom.
+        // .aur .glow: a 1px light along the frame plus a faint inner bloom. On
+        // the light washes a white rule vanishes, so it becomes a dark one —
+        // still a frame edge, just the one that reads on that background.
         Rectangle {
             x: 0; y: 0;
             width: parent.width; height: 1px;
-            background: Theme.dark ? #ffffff29 : #ffffff;
+            background: Theme.dark ? #ffffff29 : #00000012;
         }
         Rectangle {
             x: 0; y: 0;
@@ -2865,6 +2879,10 @@ export component AppWindow inherits Window {
                         sftp-download-selected() => { root.sftp-download-selected(term.id); }
                         sftp-copy-to-target(path, target) => { root.sftp-copy-to-target(term.id, path, target); }
                         sftp-copy-selected-to-target(target) => { root.sftp-copy-selected-to-target(term.id, target); }
+                        sftp-move-into(path, dir) => { root.sftp-move-into(term.id, path, dir); }
+                        sftp-move-selected-into(dir) => { root.sftp-move-selected-into(term.id, dir); }
+                        sftp-copy-remote(path) => { root.sftp-copy-remote(term.id, path); }
+                        sftp-copy-remote-selected() => { root.sftp-copy-remote-selected(term.id); }
                         // Confirm before deleting the checked entries (#100), reusing
                         // the delete-confirm dialog in batch mode.
                         sftp-delete-selected() => {
@@ -2998,7 +3016,6 @@ export component AppWindow inherits Window {
                         info: rdp;
                         reconnect => { root.rdp-reconnect(rdp.id); }
                         disconnect => { root.rdp-disconnect(rdp.id); }
-                        open-external => { root.rdp-external(rdp.id); }
                         pointer-moved(x, y, buttons) => { root.rdp-pointer-moved(rdp.id, x, y, buttons); }
                         pointer-pressed(x, y, buttons) => { root.rdp-pointer-pressed(rdp.id, x, y, buttons); }
                         pointer-released(x, y, buttons) => { root.rdp-pointer-released(rdp.id, x, y, buttons); }
@@ -5978,6 +5995,7 @@ export component AppWindow inherits Window {
                     wsl-new-directory <=> root.wsl-new-directory;
                     start-page: root.interface-start-page;
                     custom-agents: root.custom-agents;
+                    agent-directory: root.agent-directory;
                     agent-new-name <=> root.agent-new-name;
                     agent-new-command <=> root.agent-new-command;
                     agent-new-directory <=> root.agent-new-directory;
@@ -6086,6 +6104,8 @@ export component AppWindow inherits Window {
                     add-custom-agent(name, command, directory) => { root.add-custom-agent(name, command, directory); }
                     remove-custom-agent(id) => { root.remove-custom-agent(id); }
                     pick-agent-directory => { root.pick-agent-directory(); }
+                    pick-agent-default-directory => { root.pick-agent-default-directory(); }
+                    clear-agent-default-directory => { root.clear-agent-default-directory(); }
                     add-custom-shell(name, program, args, directory) => { root.add-custom-shell(name, program, args, directory); }
                     remove-custom-shell(id) => { root.remove-custom-shell(id); }
                     pick-shell-program => { root.pick-shell-program(); }
@@ -6190,10 +6210,50 @@ export component AppWindow inherits Window {
         x: 0; y: 0;
         width: parent.width;
         height: parent.height;
-        background: Theme.dark
-            ? @linear-gradient(104deg,
-                #ffffff00 24%, #ffffff10 40%, #00000026 48%, #ffffff0d 56%, #ffffff00 66%)
-            : @linear-gradient(104deg,
-                #ffffff00 24%, #ffffff8c 41%, #0000000b 48%, #ffffff59 55%, #ffffff00 66%);
+        background: transparent;
+
+        // Liquid motion. The board's sheet is one fixed 104° reflection, but a
+        // material called "liquid" that never moves reads as flat paint, so that
+        // same reflection slides: the gradient is painted on a plate wider than
+        // the window and the plate drifts 480px left↔right over ~16s. Moving the
+        // plate (not a separate band) is what keeps the diagonal shadow itself
+        // moving, which is the effect asked for — a second, vertical streak
+        // read as an unrelated strip of light.
+        //
+        // Cost control: a per-vsync `animate` would repaint the whole window 60
+        // times a second, which is exactly the software renderer redline the
+        // board forbids. The sweep therefore steps at 160ms (~6 fps) and stops
+        // the moment the window loses focus (#499) — and the sheet is only
+        // drawn while this skin is active, never in full-screen terminals.
+        property <float> drift: 0.5;
+        property <int> drift-dir: 1;
+        Rectangle {
+            // The plate overhangs the window by the full drift distance on the
+            // left, so the window is covered at both ends of the sweep.
+            x: -480px + drift * 480px;
+            y: 0;
+            width: parent.width + 480px;
+            height: parent.height;
+            background: Theme.dark
+                ? @linear-gradient(104deg,
+                    #ffffff00 24%, #ffffff10 40%, #00000026 48%, #ffffff0d 56%, #ffffff00 66%)
+                : @linear-gradient(104deg,
+                    #ffffff00 24%, #ffffff8c 41%, #0000000b 48%, #ffffff59 55%, #ffffff00 66%);
+        }
+        Timer {
+            interval: 160ms;
+            running: Theme.window-focused;
+            triggered => {
+                drift += 0.02 * drift-dir;
+                if (drift >= 1.0) {
+                    drift = 1.0;
+                    drift-dir = -1;
+                }
+                if (drift <= 0.0) {
+                    drift = 0.0;
+                    drift-dir = 1;
+                }
+            }
+        }
     }
 }
