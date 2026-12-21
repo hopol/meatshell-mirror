@@ -78,9 +78,10 @@ pub(super) fn apply_session_event_to_window(
         SessionEvent::Output(chunk) => {
             // Synthetic Output (disconnect hint, editor error, …) — rare, already
             // on the UI thread. Live shell output is ingested on the pump thread.
-            let _ = ingest_terminal_output(bufs, tab_id, chunk.as_bytes());
+            ingest_local_terminal_output(bufs, tab_id, chunk.as_bytes());
             request_tab_render_from_ui(win.as_weak(), tab_id, bufs, gates);
         }
+        SessionEvent::InterruptEpoch(_) => {}
         SessionEvent::Connected => {
             if win.get_active_tab_id().as_str() == tab_id {
                 collapse_home_after_connect(win);
@@ -321,6 +322,33 @@ pub(super) fn apply_session_event_to_window(
         SessionEvent::SftpDirPeek { path, names } => {
             // Path completion: only the popup changes; the panel stays put.
             update_terminal(&|t| apply_remote_peek(t, &path, &names));
+        }
+        SessionEvent::SftpPickerEntries { path, entries } => {
+            // Command-bar path picker (#251): only the picker's own state
+            // changes. A stale answer for a folder the user already left is
+            // dropped rather than replacing the folder now on screen.
+            let rows: Vec<SftpEntry> = entries
+                .iter()
+                .map(|e| SftpEntry {
+                    name: e.name.clone().into(),
+                    full_path: e.full_path.clone().into(),
+                    is_dir: e.is_dir,
+                    ..Default::default()
+                })
+                .collect();
+            let model = ModelRc::from(std::rc::Rc::new(VecModel::from(rows)));
+            update_terminal(&|t| {
+                if t.picker_path.as_str() != path.as_str() {
+                    return;
+                }
+                t.picker_entries = model.clone();
+                t.picker_loading = false;
+                t.picker_message = if model.row_count() == 0 {
+                    crate::i18n::t("空文件夹", "Empty folder").into()
+                } else {
+                    "".into()
+                };
+            });
         }
         SessionEvent::SftpStatus(msg) => {
             update_terminal(&|t| t.sftp_status = msg.clone().into());
