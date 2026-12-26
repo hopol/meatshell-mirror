@@ -1119,6 +1119,7 @@ export component AppWindow inherits Window {
     in-out property <string> group-dialog-name;
     in-out property <string> group-dialog-error;
     callback delete-group(string /* name */);
+    callback move-group(string /* path */, int /* dir */);
     callback submit-group(string /* orig */, string /* parent */, string /* name */) -> string;
     callback toggle-theme();               // flip dark ↔ light
     // Session sync / broadcast input (#78 pt.4): mirror keystrokes to every
@@ -1596,6 +1597,8 @@ export component AppWindow inherits Window {
     callback tab-rename-request(string /* tab-id */);
     // Save the ssh connection running in a local tab as a session (#501).
     callback tab-save-session(string /* tab-id */);
+    callback tab-serial-action(string /* tab-id */) -> int;
+    callback tab-serial-toggle(string /* tab-id */, int /* action */);
     // Session log from the tab menu (#535).
     callback tab-log-active(string /* tab-id */) -> bool;
     callback tab-log-toggle(string /* tab-id */);
@@ -2362,6 +2365,7 @@ export component AppWindow inherits Window {
                         root.group-dialog-error = "";
                         root.group-dialog-open = true;
                     }
+                    move-group(g, dir) => { root.move-group(g, dir); }
                     delete-group(name) => { root.delete-group(name); }
                     remove-session(id) => { root.remove-session(id); }
                 }
@@ -2677,6 +2681,8 @@ export component AppWindow inherits Window {
                         tab-duplicate(id) => { root.tab-duplicate(id); }
                         tab-rename-request(id) => { root.tab-rename-request(id); }
                         tab-save-session(id) => { root.tab-save-session(id); }
+                        tab-serial-action(id) => { return root.tab-serial-action(id); }
+                        tab-serial-toggle(id, action) => { root.tab-serial-toggle(id, action); }
                         tab-log-active(id) => { return root.tab-log-active(id); }
                         tab-log-toggle(id) => { root.tab-log-toggle(id); }
                         tab-drag-move(id, ax, ay, own-strip) => {
@@ -2781,6 +2787,7 @@ export component AppWindow inherits Window {
                             root.group-dialog-error = "";
                             root.group-dialog-open = true;
                         }
+                        move-group(g, dir) => { root.move-group(g, dir); }
                         delete-group(name) => { root.delete-group(name); }
                         remove-session(id) => { root.remove-session(id); }
                         cycle-tab(reverse) => { root.cycle-tab(reverse); }
@@ -3472,6 +3479,7 @@ export component AppWindow inherits Window {
                         root.group-dialog-error = "";
                         root.group-dialog-open = true;
                     }
+                    move-group(g, dir) => { root.move-group(g, dir); }
                     delete-group(name) => { root.delete-group(name); }
                     remove-session(id) => { root.remove-session(id); }
                 }
@@ -4719,7 +4727,7 @@ export component AppWindow inherits Window {
                                     x: gmx; y: gmy; width: 150px;
                                     height: (q.orig-index == -1 ? 3 : 2) * 30px + 9px;
                                     Rectangle {
-                                        background: Theme.popup-bg; border-radius: Theme.radius-sm;
+                                        background: Theme.menu-bg; border-radius: Theme.radius-sm;
                                         border-width: 1px; border-color: Theme.border-strong;
                                         drop-shadow-blur: 10px; drop-shadow-color: #00000050;
                                         VerticalLayout {
@@ -4841,7 +4849,7 @@ export component AppWindow inherits Window {
                                     x: ctx-x; y: ctx-y; width: 160px;
                                     height: qctx-vl.preferred-height;
                                     Rectangle {
-                                        background: Theme.popup-bg; border-radius: Theme.radius-sm;
+                                        background: Theme.menu-bg; border-radius: Theme.radius-sm;
                                         border-width: 1px; border-color: Theme.border-strong;
                                         drop-shadow-blur: 10px; drop-shadow-color: #00000050;
                                         qctx-vl := VerticalLayout {
